@@ -780,9 +780,12 @@ static int jl_unw_init(bt_cursor_t *cursor, bt_context_t *Context, int from_sign
     _Atomic(int) *abort_ptr;
     if (!profile_abort_window_open(&abort_ptr))
         return 0;
+    int havelock = jl_trylock_profile();
     uv_mutex_lock(&jl_in_stackwalk);
     result = jl_stackwalk_x86(cursor, 0);
     uv_mutex_unlock(&jl_in_stackwalk);
+    if (havelock)
+        jl_unlock_profile();
     if (!profile_abort_window_close(abort_ptr))
         return 0;
 #else
