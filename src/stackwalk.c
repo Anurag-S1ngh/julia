@@ -693,9 +693,12 @@ static int jl_unw_init(bt_cursor_t *cursor, bt_context_t *Context, int from_sign
     cursor->stackframe.StackFrameSize = sizeof(cursor->stackframe);
     cursor->stackframe.InlineFrameContext = INLINE_FRAME_CONTEXT_IGNORE;
     cursor->context = *Context;
+    int havelock = jl_lock_profile();
     uv_mutex_lock(&jl_in_stackwalk);
     result = jl_stackwalk_x86(cursor, 0);
     uv_mutex_unlock(&jl_in_stackwalk);
+    if (havelock)
+        jl_unlock_profile();
 #else
     *cursor = *Context;
     result = 1;
