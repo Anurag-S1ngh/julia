@@ -527,10 +527,31 @@ static std::pair<uint32_t, int> match_image_targets(
     auto image_targets = tp::deserialize_targets((const uint8_t *)id);
     CF_DEBUG("[cpufeatures]   image has %zu target(s)\n", image_targets.size());
 
-    auto match = tp::match_targets(image_targets, target);
+    // A partial target uses its base's code for functions it skips.
+    // Skip the partial target if the current CPU cannot run the base.
+    std::vector<tp::LLVMTargetSpec> candidates;
+    std::vector<int> candidate_idx;
+    for (size_t i = 0; i < image_targets.size(); i++) {
+        auto &t = image_targets[i];
+        if (i > 0 && !(t.flags & tp::TF_CLONE_ALL) && t.base >= 0 && (size_t)t.base < i &&
+            tp::match_targets({image_targets[t.base]}, target).best_idx < 0)
+            continue;
+        candidates.push_back(t);
+        candidate_idx.push_back((int)i);
+    }
+
+    auto match = tp::match_targets(candidates, target);
+    if (match.best_idx >= 0)
+        match.best_idx = candidate_idx[match.best_idx];
     if (match.best_idx < 0) {
         CF_DEBUG("[cpufeatures]   NO compatible target found!\n");
         if (rejection_reason) {
+            // Include the base's requirements when reporting which CPU features are missing.
+            for (size_t i = 1; i < image_targets.size(); i++) {
+                auto &t = image_targets[i];
+                if (!(t.flags & tp::TF_CLONE_ALL) && t.base >= 0 && (size_t)t.base < i)
+                    tp::feature_or(&t.en_features, &image_targets[t.base].en_features);
+            }
             std::string msg = incompatible_target_msg(image_targets, target, is_sysimg);
             *rejection_reason = jl_pchar_to_string(msg.data(), msg.size());
         }
