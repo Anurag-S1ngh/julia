@@ -787,11 +787,6 @@ static void jl_rewrite_mi_caches(jl_code_instance_t **cis, size_t n) JL_GC_DISAB
         // this CodeInstance terminates its MethodInstance's chain, unless a
         // later CodeInstance for the same MethodInstance extends it below
         record_field_change((jl_value_t*)ci, (jl_value_t**)&ci->next, NULL);
-        if (ci->owner == (jl_value_t*)jl_trim_sym) {
-            // `:trim` only keeps the inference of this build apart from the live caches:
-            // store it as an ordinary cache entry
-            record_field_change((jl_value_t*)ci, (jl_value_t**)&ci->owner, jl_nothing);
-        }
         void **bp = ptrhash_bp(&mi_last, mi);
         // Register unconditionally (not via record_field_change) so this
         // cache rebuilds correctly, even if it matches what was there (which would
@@ -1161,6 +1156,13 @@ static void jl_insert_into_serialization_queue(jl_serializer_state *s, jl_value_
             record_field_change((jl_value_t*)ci, (jl_value_t**)&ci->edges, (jl_value_t*)jl_emptysvec);
         if (image_options.strip_metadata)
             record_field_change((jl_value_t*)ci, (jl_value_t**)&ci->debuginfo, (jl_value_t*)jl_nulldebuginfo);
+        // `:trim` only keeps the inference of this build apart from the live caches
+        if (ci->owner == (jl_value_t*)jl_trim_sym)
+            record_field_change((jl_value_t*)ci, (jl_value_t**)&ci->owner, jl_nothing);
+        // a CodeInstance outside the caches collected for the image (jl_rewrite_mi_caches)
+        // is only referenced, e.g. as an edge, so cut its link into the live cache
+        if (image_code && !has_field_change((jl_value_t**)&ci->next))
+            record_field_change((jl_value_t*)ci, (jl_value_t**)&ci->next, NULL);
         if (s->incremental) {
             // make sure we don't serialize other reachable cache entries of foreign methods
             // Should this now be:
