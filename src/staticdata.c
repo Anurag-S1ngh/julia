@@ -3478,8 +3478,8 @@ static void jl_save_system_image_to_stream(ios_t *f, jl_array_t *mod_array,
     if (worklist)
         jl_foreach_reachable_mtable(jl_prune_internal_mtable, mod_array, NULL);
     jl_nulldebuginfo = (jl_debuginfo_t*)jl_get_global(jl_core_module, jl_symbol("NullDebugInfo"));
-    // strip metadata and IR when requested
-    if (image_options.strip_metadata || image_options.strip_ir) {
+    // strip metadata and IR when requested, and the backedges of a trimmed image
+    if (image_options.strip_metadata || image_options.strip_ir || image_options.trim) {
         if (image_options.strip_metadata && jl_nulldebuginfo == NULL)
             jl_errorf("Core.NullDebugInfo required for --strip-metadata option");
         // FIXME: stripping should not rely on objects being installed in the
@@ -3487,8 +3487,9 @@ static void jl_save_system_image_to_stream(ios_t *f, jl_array_t *mod_array,
         // the AOT-compiled CodeInstances etc. are (partially) provided up-front
         // to the serializer and may not be in the cache at all in this process
         jl_strip_all_codeinfos(mod_array);
-        jl_strip_all_docmeta(mod_array);
     }
+    if (image_options.strip_metadata || image_options.strip_ir)
+        jl_strip_all_docmeta(mod_array);
     // collect needed methods and replace method tables that are in the tags array
     htable_new(&new_methtables, 0);
     arraylist_t MIs;
