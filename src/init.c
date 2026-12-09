@@ -193,6 +193,11 @@ static void jl_close_item_atexit(uv_handle_t *handle) JL_CANSAFEPOINT
 // cause this process to exit with WEXITSTATUS(exitcode), after waiting to finish all julia, C, and C++ cleanup
 JL_DLLEXPORT void jl_exit(int exitcode)
 {
+    // the image is written when the program returns, not at exit (see jl_repl_entrypoint)
+    if (exitcode == 0 && jl_compiler_output_pending()) {
+        jl_printf(JL_STDERR, "ERROR: exited before writing the image requested by --output\n");
+        exitcode = 1;
+    }
     jl_atexit_hook(exitcode);
     exit(exitcode);
 }
@@ -273,13 +278,6 @@ JL_DLLEXPORT void jl_atexit_hook(int exitcode) JL_NO_SAFEPOINT_ANALYSIS
             }
             JL_GC_POP();
         }
-        ct->world_age = last_age;
-    }
-
-    if (ct && exitcode == 0) {
-        size_t last_age = ct->world_age;
-        ct->world_age = jl_get_world_counter();
-        jl_write_compiler_output();
         ct->world_age = last_age;
     }
 

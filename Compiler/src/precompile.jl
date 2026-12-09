@@ -447,7 +447,7 @@ function _collect_and_infer_code(worlds::Vector{UInt}; trim::Bool, compile_all::
 
 end
 
-# Writing an image, from a build script or at exit
+# Writing an image, from a build script or once the program returns
 
 """
     Compiler.ImageCode
@@ -536,7 +536,7 @@ end
 Serialize the heap of an image. Must run on the first thread, and waits for other tasks
 again. A system image without native code may pass `nothing` as `code` to keep the method
 caches as they are (inferred code only). Needs `Base.__finish_build()` first, which runs
-the `atexit` hooks as at exit, after which no more hooks can be registered and, for a system
+the `atexit` hooks, after which no more hooks can be registered and, for a system
 image, stdio and the load path are no longer set up.
 
 The heap is written into the native code, or to its own `ji` file with `split` or without
@@ -566,7 +566,7 @@ end
     Compiler.write_image(heap, native = nothing; ji, o, bc, unopt_bc, asm)
 
 Write `heap` and `native` to the given files, after which neither can be used again.
-Nothing more is written at exit afterwards.
+Nothing more is written when the program returns.
 """
 function write_image(heap::SerializedHeap, native::Union{NativeCode,Nothing} = nothing;
                      ji::Union{String,Nothing} = nothing, o::Union{String,Nothing} = nothing,
@@ -589,7 +589,7 @@ function write_image(heap::SerializedHeap, native::Union{NativeCode,Nothing} = n
     return nothing
 end
 
-# Write the image requested by the `--output-*` options, at exit (see
+# Write the image requested by the `--output-*` options, once the program returns (see
 # `jl_write_compiler_output`)
 function write_compiler_output()
     opts = JLOptions()
@@ -599,8 +599,8 @@ function write_compiler_output()
     incremental = opts.incremental != 0
     emit_native = o !== nothing || bc !== nothing || unopt_bc !== nothing || asm !== nothing
 
-    # as in a build script (at exit, the hooks have run already)
-    isdefined(Base, :__finish_build) && Base.__finish_build()
+    # the `atexit` hooks are defined after the world of this function
+    isdefined(Base, :__finish_build) && invokelatest(Base.__finish_build)
     wait_for_other_tasks()
     code = if ccall(:jl_precompile_suppressed, Cint, ()) != 0
         ImageCode() # the package asked for its image to store no code

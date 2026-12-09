@@ -639,8 +639,7 @@ function __uninit_build()
     nothing
 end
 
-# Runs the `atexit` hooks as at exit, then undoes `__init_build()`, so that an image written
-# by a script sees the same state as one written at exit
+# Runs the `atexit` hooks, then undoes `__init_build()`, before an image is written
 function __finish_build()
     ScopedValues.@with(CANCEL_TOKEN => nothing, _run_atexit_hooks(Cint(0)))
     __uninit_build()

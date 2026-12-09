@@ -131,10 +131,10 @@ JL_DLLEXPORT jl_array_t *jl_image_init_order(jl_array_t *worklist) JL_CANSAFEPOI
     return init_order;
 }
 
-// set once an image is written, so that none is written at exit
+// set once an image is written, so that none is written when the program returns
 static int image_written = 0;
 
-// the function that writes the image at exit (see `Compiler.write_compiler_output`)
+// the function that writes the image once the program returns (see `Compiler.write_compiler_output`)
 jl_value_t *jl_write_compiler_output_func JL_GLOBALLY_ROOTED = NULL;
 
 JL_DLLEXPORT void jl_set_write_compiler_output_func(jl_value_t *f) JL_NOTSAFEPOINT
@@ -300,8 +300,15 @@ JL_DLLEXPORT void jl_write_image(void *heap, jl_value_t *udeps, void *native_cod
     image_written = 1;
 }
 
+// Whether the image requested by the `--output-*` options is still to be written
+int jl_compiler_output_pending(void) JL_NOTSAFEPOINT
+{
+    return jl_generating_output() && !image_written && jl_module_init_order != NULL;
+}
+
 // Write the image requested by the `--output-*` options, unless one was written already, with the
-// driver that the compiler registered (see `Compiler.write_compiler_output`)
+// driver that the compiler registered (see `Compiler.write_compiler_output`), in the world of
+// type inference
 JL_DLLEXPORT void jl_write_compiler_output(void) JL_CANSAFEPOINT
 {
     if (!jl_generating_output() || image_written) {
@@ -313,8 +320,12 @@ JL_DLLEXPORT void jl_write_compiler_output(void) JL_CANSAFEPOINT
     }
     if (!jl_write_compiler_output_func)
         jl_error("no compiler is available to write the image");
+    jl_task_t *ct = jl_current_task;
+    size_t last_age = ct->world_age;
+    ct->world_age = jl_typeinf_world;
     jl_value_t *f = jl_write_compiler_output_func;
     jl_apply(&f, 1);
+    ct->world_age = last_age;
 }
 
 #ifdef __cplusplus

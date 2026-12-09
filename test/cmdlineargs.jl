@@ -2187,8 +2187,24 @@ end
         @test lines[4] == "hooks ran"
         @test endswith(lines[5], "cannot register new atexit hook; already exiting.")
         @test filesize(o_file) > 0
-        # nothing more is written at exit
+        # nothing more is written when the program returns
         @test !isfile(exit_o_file)
+    end
+end
+
+# The image is written once the program returns, so exiting before that is an error
+@testset "exit before the image is written" begin
+    mktempdir() do dir
+        o_file = joinpath(dir, "img.o.a")
+        script = "module ImageScript end; atexit(code -> println(\"hook ran with \$code\")); exit()"
+        out = IOBuffer()
+        p = run(pipeline(ignorestatus(`$(Base.julia_cmd()) --startup-file=no --output-o $o_file
+                                       -e $script`); stdout=out, stderr=out))
+        output = String(take!(out))
+        @test p.exitcode == 1
+        @test occursin("exited before writing the image requested by --output", output)
+        @test occursin("hook ran with 1", output)
+        @test !isfile(o_file)
     end
 end
 
