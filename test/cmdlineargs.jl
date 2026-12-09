@@ -2143,24 +2143,58 @@ end
     end
 end
 
-# A build script writes its image itself
+# A build script writes its image itself, linking some foreign symbols natively
 @testset "write the image from a script" begin
     mktempdir() do dir
         exit_o_file = joinpath(dir, "exit.o.a")
         o_file = joinpath(dir, "img.o.a")
+        asm_file = joinpath(dir, "img.s")
         result = joinpath(dir, "result.txt")
         script = """
             module ImageScript
-            answer() = Cint(42)
+            global hname::Symbol = :image_script_h
+            answer() = ccall((:image_script_f, "libimagescript"), Cint, ()) +
+                       ccall((hname, "libimagescript_rt"), Cint, ()) +
+                       ccall((:image_script_g, "libimagescript_rt"), Cint, ()) +
+                       ccall((:image_script_r, "libimagescript_rt"), Cint, ()) +
+                       unsafe_load(Ptr{Cint}(cglobal((:image_script_v, "libimagescript"))))
             end
             Base.Experimental.entrypoint(ImageScript.answer, ())
-            o_file, result = ARGS
+            o_file, asm_file, result = ARGS
             const Compiler = Base.Compiler
             Compiler.wait_for_other_tasks()
             code = Compiler.collect_and_infer_code(UInt[Base.get_world_counter()]; trim = true,
                                                    compile_all = false)
             Compiler.TrimVerifier.verify_typeinf_trim(devnull, code.codeinfos, true)
-            native = Compiler.create_native(code; use_method_roots = false)
+            refs = Compiler.foreign_symbol_refs(code)
+            syms = IdDict(ref => Compiler.resolve_foreign_symbol(code, ref) for ref in refs)
+            names = join(sort(unique([sym.library for sym in values(syms)
+                                      if sym !== nothing && sym.library isa String])), ",")
+            ref_of(symbol) = only(ref for ref in refs if syms[ref] !== nothing && syms[ref].symbol === symbol)
+            LinkPolicy = Compiler.LinkPolicy
+            # one library linked natively, and one symbol of another linked natively to another name
+            link_policy = Pair{Compiler.ForeignSymbolRef,LinkPolicy}[]
+            for ref in refs
+                sym = syms[ref]
+                sym === nothing && continue
+                sym.library == "libimagescript" ? push!(link_policy, ref => LinkPolicy(:dynamic)) :
+                sym.symbol === :image_script_r ? push!(link_policy, ref => LinkPolicy(:dynamic, :image_script_r2)) :
+                nothing
+            end
+            # a symbol only known at runtime, redirected to link natively
+            h = only(ref for ref in refs if syms[ref] === nothing &&
+                     parentmodule(ref.ci.def.def) === ImageScript)
+            push!(link_policy, h => LinkPolicy(:dynamic, :image_script_h2))
+            link_error(link_policy) = try Compiler.create_native(code; link_policy); "created" catch e; sprint(showerror, e) end
+            f = ref_of(:image_script_f)
+            errors = [link_error([Compiler.ForeignSymbolRef(f.ci, 10^6) => LinkPolicy(:dynamic)]),
+                      link_error([f => LinkPolicy(:dynamic), f => LinkPolicy(:static)]),
+                      link_error([f => LinkPolicy(:dynamic),
+                                  ref_of(:image_script_v) => LinkPolicy(:static, :image_script_f)]),
+                      link_error([h => LinkPolicy(:dynamic)]),
+                      try LinkPolicy(:eager); "made" catch e; sprint(showerror, e) end,
+                      try LinkPolicy(:lazy, :image_script_g2); "made" catch e; sprint(showerror, e) end]
+            native = Compiler.create_native(code; use_method_roots = false, link_policy)
             serialized = try Compiler.serialize_heap(code, native; trim = true); "serialized" catch e; sprint(showerror, e) end
             # native code that reuses method roots, as for an image that keeps its IR
             unstripped = Compiler.NativeCode(native.ptr, true)
@@ -2173,20 +2207,36 @@ end
             late = try atexit(() -> nothing); "registered" catch e; sprint(showerror, e) end
             heap = Compiler.serialize_heap(code, native; trim = true, strip_ir = true,
                                            strip_metadata = true)
-            Compiler.write_image(heap, native; o = o_file)
+            Compiler.write_image(heap, native; o = o_file, asm = asm_file)
             again = try Compiler.write_image(heap); "written again" catch e; sprint(showerror, e) end
-            write(result, serialized, "\n", again, "\n", stripped, "\n", hooks, "\n", late)
+            write(result, serialized, "\n", again, "\n", stripped, "\n", names, "\n",
+                  join(errors, "\n"), "\n", hooks, "\n", late)
             """
         @test success(`$(Base.julia_cmd()) --startup-file=no -t1,0
                        --strip-ir --strip-metadata --output-o $exit_o_file
-                       -e $script $o_file $result`)
+                       -e $script $o_file $asm_file $result`)
         lines = readlines(result)
         @test startswith(lines[1], "the build must be finished with `Base.__finish_build()`")
         @test lines[2] == "the heap was written already"
         @test endswith(lines[3], "needs its native code generated with `use_method_roots = false`")
-        @test lines[4] == "hooks ran"
-        @test endswith(lines[5], "cannot register new atexit hook; already exiting.")
+        # (the image also calls libraries of Base)
+        @test ["libimagescript", "libimagescript_rt"] ⊆ split(lines[4], ",")
+        @test occursin("not a foreign symbol reference of the code", lines[5])
+        @test occursin("`link_policy` has the same reference twice", lines[6])
+        @test endswith(lines[7], "`link_policy` links `image_script_f` both `:dynamic` and `:static`")
+        @test occursin("whose symbol is only known at runtime natively, without redirecting it", lines[8])
+        @test endswith(lines[9], "link mode must be `:lazy`, `:dynamic` or `:static`, not :eager")
+        @test endswith(lines[10], "a `:lazy` link cannot redirect the symbol, to `image_script_g2`")
+        @test lines[11] == "hooks ran"
+        @test endswith(lines[12], "cannot register new atexit hook; already exiting.")
         @test filesize(o_file) > 0
+        # the symbols linked natively are referenced directly, the other one is looked up by name
+        asm = read(asm_file, String)
+        for name in ("image_script_f", "image_script_v", "image_script_h2")
+            @test occursin(name, asm) && !occursin(Regex("\"$name(\\\\000)?\""), asm)
+        end
+        @test occursin(r"\"image_script_g(\\000)?\"", asm)
+        @test occursin("image_script_r2", asm) && !occursin(r"image_script_r(?!2)", asm)
         # nothing more is written when the program returns
         @test !isfile(exit_o_file)
     end
