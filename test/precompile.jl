@@ -6801,7 +6801,7 @@ precompile_test_harness("@ccallable name conflicts") do load_path
                         exit(1)
                     end
                     native = Compiler.create_native(code; use_method_roots = false)
-                    Base.__uninit_build()
+                    Base.__finish_build()
                     heap = Compiler.serialize_heap(code, native; trim = true, strip_ir = true,
                                                    strip_metadata = true)
                     Compiler.write_image(heap, native; o = $(repr(o_file)))

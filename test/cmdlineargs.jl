@@ -2165,20 +2165,27 @@ end
             # native code that reuses method roots, as for an image that keeps its IR
             unstripped = Compiler.NativeCode(native.ptr, true)
             stripped = try Compiler.serialize_heap(Compiler.ImageCode(), unstripped; strip_ir = true); "serialized" catch e; sprint(showerror, e) end
-            Base.__uninit_build()
+            # the hooks run before the image is written, and are not stored in it
+            hook_ran = Ref(false)
+            atexit(() -> (hook_ran[] = true))
+            Base.__finish_build()
+            hooks = hook_ran[] && isempty(Base.atexit_hooks) ? "hooks ran" : "hooks did not run"
+            late = try atexit(() -> nothing); "registered" catch e; sprint(showerror, e) end
             heap = Compiler.serialize_heap(code, native; trim = true, strip_ir = true,
                                            strip_metadata = true)
             Compiler.write_image(heap, native; o = o_file)
             again = try Compiler.write_image(heap); "written again" catch e; sprint(showerror, e) end
-            write(result, serialized, "\n", again, "\n", stripped)
+            write(result, serialized, "\n", again, "\n", stripped, "\n", hooks, "\n", late)
             """
         @test success(`$(Base.julia_cmd()) --startup-file=no -t1,0
                        --strip-ir --strip-metadata --output-o $exit_o_file
                        -e $script $o_file $result`)
         lines = readlines(result)
-        @test startswith(lines[1], "the setup for running code while writing a system image")
+        @test startswith(lines[1], "the build must be finished with `Base.__finish_build()`")
         @test lines[2] == "the heap was written already"
         @test endswith(lines[3], "needs its native code generated with `use_method_roots = false`")
+        @test lines[4] == "hooks ran"
+        @test endswith(lines[5], "cannot register new atexit hook; already exiting.")
         @test filesize(o_file) > 0
         # nothing more is written at exit
         @test !isfile(exit_o_file)

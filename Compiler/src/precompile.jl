@@ -535,8 +535,9 @@ end
 
 Serialize the heap of an image. Must run on the first thread, and waits for other tasks
 again. A system image without native code may pass `nothing` as `code` to keep the method
-caches as they are (inferred code only). A system image needs `Base.__uninit_build()`
-first, after which stdio and the load path are no longer set up.
+caches as they are (inferred code only). Needs `Base.__finish_build()` first, which runs
+the `atexit` hooks as at exit, after which no more hooks can be registered and, for a system
+image, stdio and the load path are no longer set up.
 
 The heap is written into the native code, or to its own `ji` file with `split` or without
 native code. Only a `split` heap can be `compress`ed. A split package image with empty
@@ -552,8 +553,9 @@ function serialize_heap(code::Union{ImageCode,Nothing}, native::Union{NativeCode
     native === nothing || native_ptr != C_NULL || error("the native code was written already")
     native === nothing || !(strip_ir && native.use_method_roots) ||
         error("stripping the IR of an image needs its native code generated with `use_method_roots = false`")
-    isdefined(Base, :_build_initialized) && Base._build_initialized &&
-        error("the setup for running code while writing a system image must be undone with `Base.__uninit_build()` first")
+    isdefined(Base, :__finish_build) &&
+        (!Base._atexit_hooks_finished || Base._build_initialized) &&
+        error("the build must be finished with `Base.__finish_build()` before the heap is serialized")
     data = ccall(:jl_serialize_heap, Any, (Any, Ptr{Cvoid}, Cint, Cint, Cint, Cint, Cint),
                  image_code_as_svec(code), native_ptr, trim, split, strip_ir,
                  strip_metadata, compress)::SimpleVector

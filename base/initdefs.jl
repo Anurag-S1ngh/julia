@@ -639,6 +639,14 @@ function __uninit_build()
     nothing
 end
 
+# Runs the `atexit` hooks as at exit, then undoes `__init_build()`, so that an image written
+# by a script sees the same state as one written at exit
+function __finish_build()
+    ScopedValues.@with(CANCEL_TOKEN => nothing, _run_atexit_hooks(Cint(0)))
+    __uninit_build()
+    nothing
+end
+
 ## postoutput: register post output hooks ##
 ## like atexit but runs after any requested output.
 ## any hooks saved in the sysimage are cleared in Base._start
