@@ -2162,16 +2162,15 @@ end
             Compiler.TrimVerifier.verify_typeinf_trim(devnull, code.codeinfos, true)
             native = Compiler.create_native(code; use_method_roots = false)
             serialized = try Compiler.serialize_heap(code, native; trim = true); "serialized" catch e; sprint(showerror, e) end
-            # native code that reuses method roots, as for an untrimmed image
+            # native code that reuses method roots, as for an image that keeps its IR
             unstripped = Compiler.NativeCode(native.ptr, true)
             stripped = try Compiler.serialize_heap(Compiler.ImageCode(), unstripped; strip_ir = true); "serialized" catch e; sprint(showerror, e) end
-            trimmed = try Compiler.serialize_heap(Compiler.ImageCode(), unstripped; trim = true); "serialized" catch e; sprint(showerror, e) end
             Base.__uninit_build()
             heap = Compiler.serialize_heap(code, native; trim = true, strip_ir = true,
                                            strip_metadata = true)
             Compiler.write_image(heap, native; o = o_file)
             again = try Compiler.write_image(heap); "written again" catch e; sprint(showerror, e) end
-            write(result, serialized, "\n", again, "\n", stripped, "\n", trimmed)
+            write(result, serialized, "\n", again, "\n", stripped)
             """
         @test success(`$(Base.julia_cmd()) --startup-file=no -t1,0
                        --strip-ir --strip-metadata --output-o $exit_o_file
@@ -2180,7 +2179,6 @@ end
         @test startswith(lines[1], "the setup for running code while writing a system image")
         @test lines[2] == "the heap was written already"
         @test endswith(lines[3], "needs its native code generated with `use_method_roots = false`")
-        @test endswith(lines[4], "needs its native code generated with `use_method_roots = false`")
         @test filesize(o_file) > 0
         # nothing more is written at exit
         @test !isfile(exit_o_file)

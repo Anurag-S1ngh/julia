@@ -509,8 +509,8 @@ end
     Compiler.create_native(code::ImageCode; use_method_roots = true) -> NativeCode
 
 Generate the native code for `code`. With `use_method_roots`, the code refers to objects
-through the roots of their methods. A heap serialized with `trim` or `strip_ir` drops those
-roots, so it needs `use_method_roots = false`.
+through the roots of their methods. A heap serialized with `strip_ir` drops those roots, so
+it needs `use_method_roots = false`.
 """
 function create_native(code::ImageCode; use_method_roots::Bool = true)
     ptr = ccall(:jl_create_native, Ptr{Cvoid}, (Any, Cint, Cint), code.codeinfos, code.package,
@@ -550,8 +550,8 @@ function serialize_heap(code::Union{ImageCode,Nothing}, native::Union{NativeCode
                         strip_metadata::Bool = false, compress::Bool = false)
     native_ptr = native === nothing ? C_NULL : native.ptr
     native === nothing || native_ptr != C_NULL || error("the native code was written already")
-    native === nothing || !((trim || strip_ir) && native.use_method_roots) ||
-        error("trimming or stripping the IR of an image needs its native code generated with `use_method_roots = false`")
+    native === nothing || !(strip_ir && native.use_method_roots) ||
+        error("stripping the IR of an image needs its native code generated with `use_method_roots = false`")
     isdefined(Base, :_build_initialized) && Base._build_initialized &&
         error("the setup for running code while writing a system image must be undone with `Base.__uninit_build()` first")
     data = ccall(:jl_serialize_heap, Any, (Any, Ptr{Cvoid}, Cint, Cint, Cint, Cint, Cint),
