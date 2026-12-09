@@ -599,6 +599,8 @@ function write_compiler_output()
     incremental = opts.incremental != 0
     emit_native = o !== nothing || bc !== nothing || unopt_bc !== nothing || asm !== nothing
 
+    # as in a build script (at exit, the hooks have run already)
+    isdefined(Base, :__finish_build) && Base.__finish_build()
     wait_for_other_tasks()
     code = if ccall(:jl_precompile_suppressed, Cint, ()) != 0
         ImageCode() # the package asked for its image to store no code
