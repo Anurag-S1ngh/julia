@@ -510,6 +510,9 @@ end
     @test X == Xv
     X2 = get(A, Vector{Int}[[2:4;], [9:-2:-13;]], 0)
     @test X == X2
+    @test get(A, ([2:4;], [9:-2:-13;]), 0) == X
+    @test get(A, (2:4, [9:-2:-13;]), 0) == X
+    @test get(A, (view([2:4;], :), 9:-2:-13), 0) == X
 end
 @testset "arrays as dequeues" begin
     l = Any[1]
